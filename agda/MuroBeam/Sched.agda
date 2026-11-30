@@ -1061,6 +1061,24 @@ drive-stop-no step c ms v s feq peq hlt =
     bad : plain (deadlock (deadlock-real s feq)) ≡ plain-halted → ⊥
     bad ()
 
+-- A stop with nothing pending returns the system it was given.
+-- `stopOn`'s `nothing` arm is `drv s`, so `final` does not depend
+-- on the fuelled continuation.
+block-sys : ∀ step c ms v s feq →
+  pending s ms ≡ nothing →
+  final (proj₁ (driveStop step c ms v s feq)) ≡ s
+block-sys step c ms v s feq pe =
+  trans (cong (λ d → final (proj₁ d)) stopped) end
+  where
+  stopped : driveStop step c ms v s feq ≡ stopOn step c ms v s feq nothing
+  stopped =
+    trans (stop-is step c ms v s feq)
+      (subst (λ r → stopOn step c ms v s feq (pending s ms) ≡
+                    stopOn step c ms v s feq r)
+             pe refl)
+  end : final (proj₁ (stopOn step c ms v s feq nothing)) ≡ s
+  end = refl
+
 addEvs : List Event → Drove → Drove
 addEvs es d = record d { evs = es ++ evs d }
 
@@ -1102,8 +1120,12 @@ data DriveNext (c : ℕ) (ms : List Meet) (v : Maybe ℕ) (s : Sys) : Set where
   next-halt :
     allDone (procs s) ≡ true →
     DriveNext c ms v s
+  -- `ag` is the wrapper `driveUse` ran. A later proof of the
+  -- system `t` can case on `k` without unfolding `emitK`.
   next-step :
-    ∀ i (k : K) (t : Sys) (es : List Event) (ms1 : List Meet) (v1 : Maybe ℕ) →
+    ∀ i (k : K) (t : Sys) (es : List Event) →
+    emitK s i k ≡ just (ran t es) →
+    ∀ (ms1 : List Meet) (v1 : Maybe ℕ) →
     (∀ fuel →
       proj₁ (drive (suc fuel) c ms v s) ≡
       addEvs (es ++ proj₂ (settle t (popK i k) ms))
@@ -1115,7 +1137,10 @@ data DriveNext (c : ℕ) (ms : List Meet) (v : Maybe ℕ) (s : Sys) : Set where
       proj₁ (drive (suc fuel) c ms v s) ≡
       addEvs extra (proj₁ (drive fuel c ms1 v s))) →
     DriveNext c ms v s
+  -- No wrapper and no pending meeting. The final system is `s`
+  -- (`block-sys`), and the outcome is not `halted`.
   next-block :
+    (∀ fuel → final (proj₁ (drive (suc fuel) c ms v s)) ≡ s) →
     (∀ fuel →
       plain (oc (proj₁ (drive (suc fuel) c ms v s))) ≡ plain-halted → ⊥) →
     DriveNext c ms v s
@@ -1126,7 +1151,7 @@ drive-next-hit : ∀ c ms v s f →
   DriveNext c ms v s
 drive-next-hit c ms v s f ad sc with got f in gf
 ... | hit k (ran t es) ag =
-  next-step (pid f) k t es
+  next-step (pid f) k t es ag
     (proj₁ (settle t (popK (pid f) k) ms))
     (keep (keep v (notePop s (popK (pid f) k))) (noteRv t))
     (λ fuel →
@@ -1142,7 +1167,7 @@ drive-next-fall : ∀ c ms v s f →
   DriveNext c ms v s
 drive-next-fall c ms v s f ad sc fh with got f in gf
 ... | hit k (ran t es) ag =
-  next-step (pid f) k t es
+  next-step (pid f) k t es ag
     (proj₁ (settle t (popK (pid f) k) ms))
     (keep (keep v (notePop s (popK (pid f) k))) (noteRv t))
     (λ fuel →
@@ -1170,7 +1195,7 @@ drive-next-stop c ms v s ad sc fh with pending s ms in pe
     (trans (cong proj₁ (drive-stop-go (drive fuel) c ms v s (missQ s fh) ms1 extra pe))
            (consE-add extra (drive fuel c ms1 v s)))))
 ... | nothing =
-  next-block (λ fuel hlt →
+  next-block block-final (λ fuel hlt →
     drive-stop-no (drive fuel) c ms v s (missQ s fh) pe (through fuel hlt))
   where
   path : ∀ fuel →
@@ -1186,6 +1211,10 @@ drive-next-stop c ms v s ad sc fh with pending s ms in pe
     plain (oc (proj₁ (driveStop (drive fuel) c ms v s (missQ s fh)))) ≡ plain-halted
   through fuel hlt =
     subst (λ d → plain (oc d) ≡ plain-halted) (path fuel) hlt
+  block-final : ∀ fuel → final (proj₁ (drive (suc fuel) c ms v s)) ≡ s
+  block-final fuel =
+    trans (cong final (path fuel))
+      (block-sys (drive fuel) c ms v s (missQ s fh) pe)
 
 drive-next-miss : ∀ c ms v s →
   allDone (procs s) ≡ false →
@@ -1216,7 +1245,7 @@ drive-fuel (suc n) (suc m) c ms v s (s≤s le) h with drive-next c ms v s
 ... | next-halt ad =
   trans (cong proj₁ (drive-halt-true m c ms v s ad))
         (sym (cong proj₁ (drive-halt-true n c ms v s ad)))
-... | next-step i k t es ms1 v1 tie =
+... | next-step i k t es _ ms1 v1 tie =
   trans (tie m)
     (trans (cong (addEvs (es ++ proj₂ (settle t (popK i k) ms)))
              (drive-fuel n m (suc i) ms1 v1 t le (kept (tie n))))
@@ -1234,4 +1263,4 @@ drive-fuel (suc n) (suc m) c ms v s (s≤s le) h with drive-next c ms v s
   kept : ∀ {d} → proj₁ (drive (suc n) c ms v s) ≡ d →
          plain (oc d) ≡ plain-halted
   kept eq = subst (λ d → plain (oc d) ≡ plain-halted) eq h
-... | next-block nohalt = ⊥-elim (nohalt n h)
+... | next-block _ nohalt = ⊥-elim (nohalt n h)
