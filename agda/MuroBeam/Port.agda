@@ -29,6 +29,13 @@
 --     (`MuroBeam.Quiet.psteps-q`), so `console-never-runs` (no wrapper
 --     is ever enabled at pid 1) and `drive-console` (the system
 --     `drive` returns still has it).
+--   * `boot-bare`, `drive-boot-bare`, `drive-console-roots` (B4d):
+--     `lowerIn` boots every process with `roots ≡ []`, `drive`
+--     returns a system that is still `Bare`
+--     (`MuroBeam.Roots.drive-bare`), and pid 1 of a console layout
+--     is that fact. `recv-fills` is a v0 `recv` that fills roots on
+--     a `pstDone`, `idle` process; `fill-off` says no wrapper is
+--     enabled there, so `drive` does not take it.
 -- Not proved: that its inbox only grows (it does not: a `flush`
 -- scrubs reply tags from every mailbox, the console's too,
 -- `out-flush.mbi`), or that a run delivers every flight before it
@@ -61,13 +68,13 @@ module MuroBeam.Port where
 open import Data.List.Base using (List; []; _∷_; _++_; length)
 open import Data.Maybe.Base using (Maybe; just; nothing)
 open import Data.Nat.Base using (ℕ; zero; suc)
-open import Data.Product.Base using (_×_; _,_; proj₁)
-open import Relation.Binary.PropositionalEquality.Core using (_≡_; refl; sym; trans)
+open import Data.Product.Base using (Σ; _×_; _,_; proj₁)
+open import Relation.Binary.PropositionalEquality.Core using (_≡_; refl; sym; trans; subst)
 
 open import MuroBeam.Heap using (Obj; Ref; obj; nat; suc↑; clo; con; bnil; uniq-nil)
 open import MuroBeam.Lib using (lookup)
 open import MuroBeam.Process using
-  ( Sys; sys; heap; procs; Proc; proc; inbox; Msg; msg
+  ( Sys; sys; heap; procs; Proc; proc; roots; inbox; Msg; msg
   ; idle; ready; pr; refsOf; AllInv; residual-inv-refs; payloadAt )
   renaming (done to pstDone)
 open import MuroBeam.PSyntax using (go)
@@ -77,11 +84,14 @@ open import MuroBeam.PTm using (CheckedP; lowerP)
 open import MuroBeam.PWf using (psteps)
 open import MuroBeam.Unique using (WF)
 open import MuroBeam.Quiet using (Quiet; psteps-q)
+open import MuroBeam.Roots using
+  ( Bare; bnil; bcons; bare-at; drive-bare
+  ; fillSys; fillH; fillP; r0 )
 open import MuroBeam.Sched using
   ( K; k-deliver; k-seq; k-bind; k-spawn; k-emit; k-await; k-arm
   ; k-flush; k-npeek; k-ndemon; k-recv; k-done; k-eval
   ; emitK; firstHit; res; yes; no; enabled; spine
-  ; drive; Drove; drv; Outcome; drive-sound )
+  ; drive; Drove; drv; final; Outcome; drive-sound )
 
 ------------------------------------------------------------------------
 -- Which host ports an image asks for. Only the format number selects
@@ -308,3 +318,38 @@ drive-console : ∀ {n c ms v xs pt p t} {o : Outcome t} {es ms' v'} → HasCons
   Quiet console-pid (procs t)
 drive-console {n} {c} {ms} {v} {xs} {pt} {p} {t} {o} {es} {ms'} {v'} hc eq =
   console-stays hc (drive-sound {n} {c} {ms} {v} {lowerIn xs pt p} {t} {o} {es} {ms'} {v'} eq)
+
+------------------------------------------------------------------------
+-- B4d. Roots stay empty on the system `drive` returns.
+------------------------------------------------------------------------
+
+-- `lowerP` is one process with `roots ≡ []`. The console and the
+-- input port are born the same way.
+boot-bare : ∀ xs pt p → Bare (procs (lowerIn xs pt p))
+boot-bare xs none    p = bcons refl bnil
+boot-bare xs console p = bcons refl (bcons refl bnil)
+boot-bare xs stdio   p = bcons refl (bcons refl (bcons refl bnil))
+
+drive-boot-bare : ∀ n c ms v xs pt p →
+  Bare (procs (final (proj₁ (drive n c ms v (lowerIn xs pt p)))))
+drive-boot-bare n c ms v xs pt p =
+  drive-bare n c ms v (lowerIn xs pt p) (boot-bare xs pt p)
+
+-- Pid 1 of every console layout `drive` returns. `console-stays`
+-- names the process; `drive-bare` says its roots are empty.
+drive-console-roots : ∀ {n c ms v xs pt p t} {o : Outcome t} {es ms' v'} →
+  HasConsole pt →
+  proj₁ (drive n c ms v (lowerIn xs pt p)) ≡ drv t o es ms' v' →
+  Σ Proc (λ q → lookup (procs t) console-pid ≡ just q × roots q ≡ [])
+drive-console-roots {n} {c} {ms} {v} {xs} {pt} {p} {t} {o} {es} {ms'} {v'} hc eq =
+  let q , lk , _ , _ =
+        console-stays hc
+          (drive-sound {n} {c} {ms} {v} {lowerIn xs pt p} {t} {o} {es} {ms'} {v'} eq)
+      bare =
+        subst (λ d → Bare (procs (final d))) eq
+          (drive-bare n c ms v (lowerIn xs pt p) (boot-bare xs pt p))
+  in q , lk , bare-at bare lk
+
+-- The v0 `recv` that fills roots is not a step `drive` takes.
+fill-off : enabled fillSys zero ≡ nothing
+fill-off = idle-quiet fillH (fillP ∷ []) zero zero [] (msg r0 ∷ []) refl

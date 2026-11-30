@@ -69,9 +69,11 @@ import MuroBeam.RunImage
 -- `lowerIn` / `lowerIO`, `idle-quiet`, `in-final-wf`, and the closed
 -- pins on the `out-*.mbi` and `in-*.mbi` images. B4c: `Quiet`
 -- (`psteps-q`), so `Port.console-stays` and `drive-console`, and
--- `Input.inputP-checks`.
+-- `Input.inputP-checks`. B4d: `Roots` (`drive-bare`), so
+-- `Port.boot-bare` and `Port.drive-console-roots`.
 import MuroBeam.Input
 import MuroBeam.Quiet
+import MuroBeam.Roots
 import MuroBeam.Port
 import MuroBeam.IoPins
 import MuroBeam.InPins
