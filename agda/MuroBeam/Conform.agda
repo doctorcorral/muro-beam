@@ -19,7 +19,8 @@
 -- `sched-input` (B4b) is the format-4 shape: an input port at pid 2
 -- sends to pid 0, which receives it; the console at pid 1 stays empty.
 -- `sched-scrub` (B4c) is a flush that scrubs a reply out of the
--- console's inbox: `out` is `v-`.
+-- console's inbox: `out` is `v-`. B4d appends `roots 0`, the length
+-- of pid 1's roots on the system `drive` returns.
 -- Event spelling, decimals, and `showDrove` are
 -- `MuroBeam.Show`, shared with the `muro-beam` CLI.
 --
@@ -37,6 +38,8 @@ open import Data.List.Base using (List; []; _∷_; length)
 open import Data.Maybe.Base using (Maybe; just; nothing)
 open import Data.Nat.Base using (ℕ; zero; suc; _≤_; z≤n; s≤s)
 open import Data.Product.Base using (proj₁)
+
+open import MuroBeam.Lib using (lookup)
 open import Data.String.Base using (String; _++_)
 
 open import Muro.Grade using
@@ -62,7 +65,7 @@ open import MuroBeam.Heap using (Obj; cell; nat; suc↑; live; free; Ref; ref)
 open import MuroBeam.PSyntax using (PTm; t[]; keep; done; send; recv; spawn; await; ignore; flushT; go)
 open import MuroBeam.PRun using (mailHas)
 open import MuroBeam.Process using
-  ( Sys; sys; heap; Proc; proc; ready; idle; ev; pr; procs; eval1; runFor; msg )
+  ( Sys; sys; heap; Proc; proc; ready; idle; ev; pr; procs; roots; eval1; runFor; msg )
   renaming (done to pstDone)
 open import MuroBeam.Sched using
   ( drive; Drove; final; oc; evs; val; findHit; inboxNat
@@ -329,6 +332,13 @@ emptyBody =
 -- `lowerIO console` appends. The console never steps. The deliver
 -- lands in its inbox, pid 0 ends, and the run halts. `out` is the
 -- nat of the console's first message on the final system.
+-- Length of pid `i`'s roots. `nothing` is 0, the same reading as a
+-- missing inbox in `inboxNat`.
+rootsLen : Sys → ℕ → ℕ
+rootsLen s i with lookup (procs s) i
+... | nothing = zero
+... | just p  = length (roots p)
+
 consoleW : Ref
 consoleW = ref zero (pt inf) (pt inf) (selfKept (pt inf))
 
@@ -345,6 +355,7 @@ consoleBody : String
 consoleBody =
   let d = proj₁ (drive driveFuel zero [] nothing consoleSys) in
   showDrove d ++ " out " ++ showVal (inboxNat (final d) (suc zero))
+    ++ " roots " ++ showℕ (rootsLen (final d) (suc zero))
 
 -- B4b input layout, written out the same way. pid 2 is the input
 -- port after its `seq` has bound the value: it holds an ω nat 2 and
@@ -372,6 +383,7 @@ inputBody : String
 inputBody =
   let d = proj₁ (drive driveFuel zero [] nothing inputSys) in
   showDrove d ++ " out " ++ showVal (inboxNat (final d) (suc zero))
+    ++ " roots " ++ showℕ (rootsLen (final d) (suc zero))
 
 -- B4c. A reply that reached the console is scrubbed by the flush.
 -- pid 0 is the `flushT` of tag 0 that `arm1` writes after a
@@ -395,6 +407,7 @@ scrubBody : String
 scrubBody =
   let d = proj₁ (drive driveFuel zero [] nothing scrubSys) in
   showDrove d ++ " out " ++ showVal (inboxNat (final d) (suc zero))
+    ++ " roots " ++ showℕ (rootsLen (final d) (suc zero))
 
 -- The older lines, then the scheduled ones. The driver prints this
 -- and nothing else.
