@@ -3,15 +3,17 @@
 --
 -- `Bare ps` says each process in `ps` has `roots ≡ []`. `lowerIn`
 -- boots that way (entry, console, input port): `MuroBeam.Port.boot-bare`.
--- `drive-bare` says the system `drive` returns is still `Bare`. The
--- steps it takes are a wrapper or `collect`. `setProc` and `recv1`
--- do not write roots, `done1` clears the actor's roots, `consume`
--- does `dropRefs` and `collect` does `filterKeep`, and both send
--- `[]` to `[]`. `eval1` only installs a control (`Quiet.evalTm-i`,
--- `Quiet.evalRet-i`: every success is `setProc`). A meeting does not
--- change `final`. `takeMail` appends a root on the meeting base;
--- `drive` puts the wrapper system back, so that append is not in
--- `final`.
+-- `drive-bare` says that a run which starts `Bare` returns `Bare`.
+-- The steps it takes are a wrapper or `collect`. `setProc` and
+-- `recv1` do not write roots, `done1` clears the actor's roots,
+-- `consume` does `dropRefs` and `collect` does `filterKeep`, and
+-- both send `[]` to `[]`. `eval1` only installs a control
+-- (`Quiet.evalTm-i`, `Quiet.evalRet-i`: every success is
+-- `setProc`). A meeting keeps `final`: `settle` and `pending` run
+-- `observe` and `stepDone`, then write the wrapper system back
+-- onto `base`. `takeMail` is the `d-recv` step in `Death.stepRecv`,
+-- and the affine `Kept` departure for that append is
+-- `docs/RUNTIME-BOOK.md`.
 --
 -- The `PStep*` reading is false. `recv-fills` is a `p-lift` of v0
 -- `recv` on a `pstDone`, `idle` process with one inbox message, and

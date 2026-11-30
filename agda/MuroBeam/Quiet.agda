@@ -13,9 +13,10 @@
 -- `wake` append to an inbox and keep the state; `consume` (a flush)
 -- maps `scrubProc` over all processes, which drops mail but keeps
 -- state and control. So the inbox of a quiet process is not claimed
--- to grow. Roots are `MuroBeam.Roots`: `drive` keeps every process's
--- roots empty, and v0 `recv` on this shape moves a message into
--- `roots` (`recv-fills`). `drive` does not take that step.
+-- to grow. Roots are `MuroBeam.Roots`: `drive-bare` says that a
+-- system which starts `Bare` is still `Bare` when `drive` returns,
+-- and v0 `recv` on this shape moves a message into `roots`
+-- (`recv-fills`). `drive` does not take that step.
 -- The case splits of the op lemmas follow the catch-all clauses in
 -- `MuroBeam.PRun`; they mirror those definitions one for one.
 ------------------------------------------------------------------------
