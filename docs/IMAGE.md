@@ -252,7 +252,12 @@ initial layout. B4c: `console-stays` says every `PStep*` from a
 console layout (format 3 or 4) keeps pid 1 `done` and `idle`
 (`MuroBeam.Quiet.psteps-q`), so `console-never-runs` (no wrapper is
 ever enabled at pid 1) and `drive-console` (the system `drive` returns
-still has that shape). Not proved: that its inbox only grows, which is
+still has that shape). B4d: `drive-bare` says every process on the
+system `drive` returns has empty roots, and `drive-console-roots` is
+that fact at pid 1. The same claim for an arbitrary `PStep*` is false:
+`recv-fills` moves one inbox message onto the roots of a `done`,
+`idle` process, and `fill-off` says no wrapper is enabled there.
+Not proved: that its inbox only grows, which is
 false, or that a halted run delivered every flight. `checkP` does not
 look at pids, so a spawn reply sent to pid 1 instead of the parent
 loads; the console prints it and the parent's `await` deadlocks

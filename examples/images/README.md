@@ -238,7 +238,9 @@ pins every line below with `refl`.
 - `out-flush` is `out-reply` with `ignore` (B4c). The parent's flush
   scrubs tag 0 from every mailbox, the console's included, so nothing
   is printed and the run halts. The console is still `done` and `idle`
-  (`drive-console`); its inbox lost the reply. `out-nflush` is the
+  (`drive-console`); its inbox lost the reply. B4d: `drive` of every
+  booted layout, this one included, returns processes whose roots are
+  empty (`drive-bare`, `drive-console-roots` at pid 1). `out-nflush` is the
   same with `nignore`: the reply stays, and the console prints `0`.
 
 ## B4b input images
