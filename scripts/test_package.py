@@ -339,17 +339,33 @@ def check(tmp):
         fail("make uninstall left files with a space in PREFIX: " + repr(tree(inst_space)))
     print("ok make install with a space in PREFIX")
 
-    # Leading v from git describe is stripped.
+    # Leading v is stripped from git describe. CI checkouts may have
+    # no tags, so the strip is checked on fixed strings; the untagged
+    # default is still a legal archive name.
+    cases = {
+        "v0": "0",
+        "v0-119-gff931e9": "0-119-gff931e9",
+        "v1.2.3": "1.2.3",
+        "0.1.0": "0.1.0",
+        "a0d0917": "a0d0917",
+        "v-odd": "v-odd",
+    }
+    for src, want in cases.items():
+        got = package_mod.version_from_describe(src)
+        if got != want:
+            fail("version_from_describe " + src + " -> " + got + " != " + want)
     desc = package_mod.git("describe", "--tags", "--always", "--dirty")
     ver = package_mod.default_version()
-    if not desc or not re.match(r"^v[0-9]", desc):
-        fail("expected git describe to start with v<digit>: " + repr(desc))
-    if ver != desc[1:] or ver.startswith("v"):
+    if ver != package_mod.version_from_describe(desc or ""):
+        fail("default_version mismatch: " + repr((desc, ver)))
+    if desc and re.match(r"^v[0-9]", desc) and ver.startswith("v"):
         fail("default_version did not strip a leading v: " + repr((desc, ver)))
     outv = os.path.join(tmp, "outv")
     _, stdout, _ = pkg(["build", "--out", outv])
     built = os.path.basename(stdout.splitlines()[0])
-    if not built.startswith("muro-beam-" + ver + "-") or built.startswith("muro-beam-v"):
+    if not built.startswith("muro-beam-" + ver + "-"):
+        fail("build used the wrong default version: " + built + " vs " + ver)
+    if desc and re.match(r"^v[0-9]", desc) and built.startswith("muro-beam-v"):
         fail("build used an unstripped version: " + built)
     print("ok leading-v version")
 

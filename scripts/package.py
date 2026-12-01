@@ -65,11 +65,15 @@ def git(*args):
     return out.stdout.decode().strip()
 
 
+def version_from_describe(desc):
+    return desc[1:] if re.match(r"^v[0-9]", desc) else desc
+
+
 def default_version():
     desc = git("describe", "--tags", "--always", "--dirty")
     if not desc:
         fail("cannot read a version from git; pass --version")
-    return desc[1:] if re.match(r"^v[0-9]", desc) else desc
+    return version_from_describe(desc)
 
 
 def host_platform():
