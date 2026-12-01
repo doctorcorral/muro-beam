@@ -15,6 +15,7 @@
 #   - a leading v is stripped from the default version,
 #   - a bad version, a relative prefix, and a missing binary are refused.
 
+import contextlib
 import copy
 import hashlib
 import io
@@ -172,6 +173,20 @@ def main():
 def check(tmp):
     sys.path.insert(0, os.path.join(ROOT, "scripts"))
     import package as package_mod
+
+    # PREFIX=/ must not treat "//" as the containment prefix.
+    got = package_mod.installed_path("/", "bin/muro-beam")
+    if os.path.abspath(got) != os.path.abspath("/bin/muro-beam"):
+        fail("installed_path(/, bin/muro-beam) -> " + repr(got))
+    for bad in ("../etc/passwd", "/etc/passwd"):
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                package_mod.installed_path("/", bad)
+        except SystemExit:
+            pass
+        else:
+            fail("installed_path accepted " + bad + " under /")
+    print("ok installed_path at /")
 
     out1 = os.path.join(tmp, "out1")
     out2 = os.path.join(tmp, "out2")
@@ -338,6 +353,19 @@ def check(tmp):
     if tree(inst_space) or os.path.exists(os.path.join(inst_space, DOC)):
         fail("make uninstall left files with a space in PREFIX: " + repr(tree(inst_space)))
     print("ok make install with a space in PREFIX")
+
+    # PREFIX=/ under a DESTDIR: uninstall must accept /bin/muro-beam
+    # and prune empty dirs under the staged root.
+    dest_root = os.path.join(tmp, "rootfs")
+    pkg(["install", "--prefix", "/", "--destdir", dest_root, "--version", VERSION])
+    if not os.path.isfile(os.path.join(dest_root, "bin", "muro-beam")):
+        fail("install PREFIX=/ wrote no binary")
+    if tree(dest_root) != tree(root):
+        fail("install PREFIX=/ differs from the archive")
+    pkg(["uninstall", "--prefix", "/", "--destdir", dest_root])
+    if tree(dest_root):
+        fail("uninstall PREFIX=/ left " + repr(tree(dest_root)))
+    print("ok install and uninstall PREFIX=/")
 
     # Leading v is stripped from git describe. CI checkouts may have
     # no tags, so the strip is checked on fixed strings; the untagged

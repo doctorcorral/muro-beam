@@ -325,11 +325,23 @@ def read_manifest(root):
     return rels
 
 
+def under_root(root, path):
+    """True if path is a strict descendant of root. Both must be absolute."""
+    if path == root:
+        return False
+    try:
+        return os.path.commonpath([root, path]) == root
+    except ValueError:
+        return False
+
+
 def installed_path(root, rel):
+    if not valid_rel(rel):
+        fail("MANIFEST path is not a relative file: " + rel)
     path = os.path.join(root, *rel.split("/"))
     norm_root = os.path.abspath(root)
     norm_path = os.path.abspath(path)
-    if norm_path != norm_root and not norm_path.startswith(norm_root + os.sep):
+    if not under_root(norm_root, norm_path):
         fail("MANIFEST path is not a relative file: " + rel)
     return path
 
@@ -350,7 +362,7 @@ def cmd_uninstall(args):
             os.remove(path)
             gone += 1
         d = os.path.dirname(os.path.abspath(path))
-        while d.startswith(norm_root + os.sep):
+        while under_root(norm_root, d):
             dirs.add(d)
             parent = os.path.dirname(d)
             if parent == d:
