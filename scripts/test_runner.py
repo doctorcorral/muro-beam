@@ -623,8 +623,11 @@ def main():
     if code != 1 or out != "" or "cannot read" not in err:
         fail("denied: " + repr((code, out, err)))
     print("ok permission")
+    # B5: the same binary through scripts/package.py.
+    import test_package
+    code = test_package.main()
     print("runner ok")
-    return 0
+    return code
 
 
 if __name__ == "__main__":
