@@ -8,3 +8,5 @@ conform-malonzo
 image-malonzo
 muro-beam
 vendor/agda-stdlib/
+dist/
+__pycache__/

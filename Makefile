@@ -10,8 +10,13 @@ AFLAGS := --no-libraries \
 	-i vendor/agda-stdlib/src \
 	--warning=noUnsupportedIndexedMatch
 
+# make install and make uninstall use PREFIX and DESTDIR as usual.
+PREFIX ?= /usr/local
+DESTDIR ?=
+
 .PHONY: agda audit book book-show conformance images \
-	malonzo-image muro-beam build runner emit-check
+	malonzo-image muro-beam build runner emit-check \
+	package install uninstall
 agda:
 	$(AGDA) $(RTS) $(AFLAGS) --safe agda/MuroBeam.agda
 
@@ -68,3 +73,19 @@ runner: muro-beam
 # The book pin stays 0.20.33. vendor/muro stays v0.20.32.
 emit-check: muro-beam
 	python3 scripts/emit_check.py
+
+# B5. dist/muro-beam-<version>-<os>-<arch>.tar.gz and its .sha256,
+# from the binary make muro-beam links. VERSION overrides the
+# git describe default. install and uninstall write the same tree
+# under $(DESTDIR)$(PREFIX). See docs/INSTALL.md.
+package: muro-beam
+	python3 scripts/package.py build $(if $(VERSION),--version $(VERSION))
+
+install: muro-beam
+	python3 scripts/package.py install --prefix $(PREFIX) \
+		$(if $(DESTDIR),--destdir $(DESTDIR)) \
+		$(if $(VERSION),--version $(VERSION))
+
+uninstall:
+	python3 scripts/package.py uninstall --prefix $(PREFIX) \
+		$(if $(DESTDIR),--destdir $(DESTDIR))
