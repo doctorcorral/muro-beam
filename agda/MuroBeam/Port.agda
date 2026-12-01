@@ -36,11 +36,17 @@
 --     is that fact. `recv-fills` is a v0 `recv` that fills roots on
 --     a `pstDone`, `idle` process; `fill-off` says no wrapper is
 --     enabled there, so `drive` does not take it.
+--   * `boot-rested`, `boot-aimed`, `drive-boot-flights` (B4e):
+--     `lowerIn` starts rested and aimed, and a halted `drive` from
+--     it has no flight left (`MuroBeam.Halt.drive-halt-flights`).
 -- Not proved: that its inbox only grows (it does not: a `flush`
 -- scrubs reply tags from every mailbox, the console's too,
--- `out-flush.mbi`), or that a run delivers every flight before it
--- stops. Output after `fuel`, `deadlock`, or `stuck` is what was
--- delivered by then.
+-- `out-flush.mbi`). A halted run is not "every emit was enqueued":
+-- `deliver1` drops a `dead` tag, and `flush` / `await` / `npeek`
+-- drop flights. `done1` keeps the ether (`MuroBeam.Keep.done-keeps`),
+-- and a system that is already all `pstDone` with a flight still in
+-- the ether halts with it (`halt-keeps`). Output after `fuel`,
+-- `deadlock`, or `stuck` is what was delivered by then.
 --
 -- B4b host input. A format-4 image (`stdio`) is the console layout
 -- plus one more process, the input port, at pid 2: state `ready`, no
@@ -91,7 +97,12 @@ open import MuroBeam.Sched using
   ( K; k-deliver; k-seq; k-bind; k-spawn; k-emit; k-await; k-arm
   ; k-flush; k-npeek; k-ndemon; k-recv; k-done; k-eval
   ; emitK; firstHit; res; yes; no; enabled; spine
-  ; drive; Drove; drv; final; Outcome; drive-sound )
+  ; drive; Drove; drv; final; oc; Outcome; drive-sound
+  ; plain; plain-halted )
+open import MuroBeam.Seal using
+  ( Rested; rnil; rcons; rest-ready; rest-idle
+  ; Aimed; anil; acons; fnil; flightsPs )
+open import MuroBeam.Halt using (drive-halt-flights)
 
 ------------------------------------------------------------------------
 -- Which host ports an image asks for. Only the format number selects
@@ -334,6 +345,26 @@ drive-boot-bare : ∀ n c ms v xs pt p →
   Bare (procs (final (proj₁ (drive n c ms v (lowerIn xs pt p)))))
 drive-boot-bare n c ms v xs pt p =
   drive-bare n c ms v (lowerIn xs pt p) (boot-bare xs pt p)
+
+-- `lowerP` is one `ready` process whose ether is empty. The console
+-- is `pstDone` and `idle`. The input port is `ready` with an empty ether.
+boot-rested : ∀ xs pt p → Rested (procs (lowerIn xs pt p))
+boot-rested xs none    p = rcons (rest-ready refl) rnil
+boot-rested xs console p = rcons (rest-ready refl) (rcons (rest-idle refl refl) rnil)
+boot-rested xs stdio   p =
+  rcons (rest-ready refl) (rcons (rest-idle refl refl) (rcons (rest-ready refl) rnil))
+
+boot-aimed : ∀ xs pt p → Aimed (lowerIn xs pt p)
+boot-aimed xs none    p = acons fnil anil
+boot-aimed xs console p = acons fnil (acons fnil anil)
+boot-aimed xs stdio   p = acons fnil (acons fnil (acons fnil anil))
+
+drive-boot-flights : ∀ n c ms v xs pt p →
+  plain (oc (proj₁ (drive n c ms v (lowerIn xs pt p)))) ≡ plain-halted →
+  flightsPs (procs (final (proj₁ (drive n c ms v (lowerIn xs pt p))))) ≡ []
+drive-boot-flights n c ms v xs pt p =
+  drive-halt-flights n c ms v (lowerIn xs pt p)
+    (boot-rested xs pt p) (boot-aimed xs pt p)
 
 -- Pid 1 of every console layout `drive` returns. `console-stays`
 -- names the process; `drive-bare` says its roots are empty.

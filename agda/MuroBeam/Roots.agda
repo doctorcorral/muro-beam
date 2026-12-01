@@ -531,7 +531,7 @@ drive-bare (suc n) c ms v s b with drive-next c ms v s
   subst (λ d → Bare (procs (final d)))
     (sym (cong proj₁ (drive-halt-true n c ms v s ad)))
     (collect-bare s b)
-... | next-step i k t es ek ms1 v1 tie =
+... | next-step i k t es ek _ ms1 v1 tie =
   subst (λ d → Bare (procs (final d))) (sym (tie n))
     (subst (λ u → Bare (procs u))
        (sym (add-final (es ++ proj₂ (settle t (popK i k) ms))
