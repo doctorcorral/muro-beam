@@ -258,7 +258,11 @@ that fact at pid 1. The same claim for an arbitrary `PStep*` is false:
 `recv-fills` moves one inbox message onto the roots of a `done`,
 `idle` process, and `fill-off` says no wrapper is enabled there.
 Not proved: that its inbox only grows, which is
-false, or that a halted run delivered every flight. `checkP` does not
+false. A halted `drive` from `lowerIn` has no flight left
+(`MuroBeam.Port.drive-boot-flights`). `done1` still keeps flights
+(`MuroBeam.Keep.done-keeps`), and a system that is already all
+`pstDone` with a flight in the ether halts with that flight
+(`halt-keeps`). `checkP` does not
 look at pids, so a spawn reply sent to pid 1 instead of the parent
 loads; the console prints it and the parent's `await` deadlocks
 (`out-reply.mbi`). Under `ignore` the parent's flush scrubs that tag

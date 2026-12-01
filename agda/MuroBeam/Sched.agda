@@ -477,6 +477,18 @@ scan (suc k) i n s with firstHit s i spine
 ... | just h  = just (found i h)
 ... | nothing = scan k (wrap (suc i) n) n s
 
+-- The pid `scan` returns is one `firstHit` accepted. The equality
+-- stays on `got f`, so a caller that has matched `got f` can `subst`.
+scan-got : ∀ k i n s f → scan k i n s ≡ just f →
+           firstHit s (pid f) spine ≡ just (got f)
+scan-got zero _ _ _ _ ()
+scan-got (suc k) i n s f eq with firstHit s i spine in fh
+... | just h = body eq
+  where
+  body : just (found i h) ≡ just f → firstHit s (pid f) spine ≡ just (got f)
+  body refl = fh
+... | nothing = scan-got k (wrap (suc i) n) n s f eq
+
 pick : ℕ → Sys → Maybe (ℕ × Pop)
 pick c s = picked (length (procs s))
   where
@@ -497,9 +509,23 @@ scanHits (i ∷ is) s = onHit (firstHit s i spine)
   onHit (just h) = just (found i h)
   onHit nothing = scanHits is s
 
+hits-got : ∀ is s f → scanHits is s ≡ just f →
+           firstHit s (pid f) spine ≡ just (got f)
+hits-got [] _ _ ()
+hits-got (i ∷ is) s f eq with firstHit s i spine in fh
+... | just h = body eq
+  where
+  body : just (found i h) ≡ just f → firstHit s (pid f) spine ≡ just (got f)
+  body refl = fh
+... | nothing = hits-got is s f eq
+
 -- Every pid, from 0. This is the deadlock test, not the cursor.
 findHit : (s : Sys) → Maybe (Found s)
 findHit s = scanHits (range (length (procs s))) s
+
+find-got : ∀ s f → findHit s ≡ just f →
+           firstHit s (pid f) spine ≡ just (got f)
+find-got s f eq = hits-got (range (length (procs s))) s f eq
 
 data In (i : ℕ) : List ℕ → Set where
   here  : ∀ {j js} → i ≡ j → In i (j ∷ js)
@@ -1120,11 +1146,14 @@ data DriveNext (c : ℕ) (ms : List Meet) (v : Maybe ℕ) (s : Sys) : Set where
   next-halt :
     allDone (procs s) ≡ true →
     DriveNext c ms v s
-  -- `ag` is the wrapper `driveUse` ran. A later proof of the
-  -- system `t` can case on `k` without unfolding `emitK`.
+  -- `ek` is the wrapper `driveUse` ran. `fh` is the same hit
+  -- `firstHit` returned, so a later proof can see that an earlier
+  -- kind on `spine` lost. `k-deliver` is the head, and that is what
+  -- makes a `k-done` hit an empty ether (`MuroBeam.Done`).
   next-step :
-    ∀ i (k : K) (t : Sys) (es : List Event) →
-    emitK s i k ≡ just (ran t es) →
+    ∀ i (k : K) (t : Sys) (es : List Event)
+      (ek : emitK s i k ≡ just (ran t es)) →
+    firstHit s i spine ≡ just (hit k (ran t es) ek) →
     ∀ (ms1 : List Meet) (v1 : Maybe ℕ) →
     (∀ fuel →
       proj₁ (drive (suc fuel) c ms v s) ≡
@@ -1152,6 +1181,9 @@ drive-next-hit : ∀ c ms v s f →
 drive-next-hit c ms v s f ad sc with got f in gf
 ... | hit k (ran t es) ag =
   next-step (pid f) k t es ag
+    (subst (λ h → firstHit s (pid f) spine ≡ just h) gf
+      (scan-got (length (procs s)) (modSuc c (length (procs s)))
+        (length (procs s)) s f sc))
     (proj₁ (settle t (popK (pid f) k) ms))
     (keep (keep v (notePop s (popK (pid f) k))) (noteRv t))
     (λ fuel →
@@ -1168,6 +1200,7 @@ drive-next-fall : ∀ c ms v s f →
 drive-next-fall c ms v s f ad sc fh with got f in gf
 ... | hit k (ran t es) ag =
   next-step (pid f) k t es ag
+    (subst (λ h → firstHit s (pid f) spine ≡ just h) gf (find-got s f fh))
     (proj₁ (settle t (popK (pid f) k) ms))
     (keep (keep v (notePop s (popK (pid f) k))) (noteRv t))
     (λ fuel →
@@ -1245,7 +1278,7 @@ drive-fuel (suc n) (suc m) c ms v s (s≤s le) h with drive-next c ms v s
 ... | next-halt ad =
   trans (cong proj₁ (drive-halt-true m c ms v s ad))
         (sym (cong proj₁ (drive-halt-true n c ms v s ad)))
-... | next-step i k t es _ ms1 v1 tie =
+... | next-step i k t es _ _ ms1 v1 tie =
   trans (tie m)
     (trans (cong (addEvs (es ++ proj₂ (settle t (popK i k) ms)))
              (drive-fuel n m (suc i) ms1 v1 t le (kept (tie n))))

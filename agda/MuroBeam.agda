@@ -70,10 +70,21 @@ import MuroBeam.RunImage
 -- pins on the `out-*.mbi` and `in-*.mbi` images. B4c: `Quiet`
 -- (`psteps-q`), so `Port.console-stays` and `drive-console`, and
 -- `Input.inputP-checks`. B4d: `Roots` (`drive-bare`), so
--- `Port.boot-bare` and `Port.drive-console-roots`.
+-- `Port.boot-bare` and `Port.drive-console-roots`. B4e: `Halt`
+-- (`drive-halt-flights`) and `Port.drive-boot-flights`. `Seal` is the
+-- empty-ether fact, `Wake` the deliver case, `Flight` the other
+-- wrappers, `Ev` eval, `Done` the `k-done` case. `Keep` is the two
+-- readings that stay false (`done-keeps`, `halt-keeps`).
 import MuroBeam.Input
 import MuroBeam.Quiet
 import MuroBeam.Roots
+import MuroBeam.Seal
+import MuroBeam.Wake
+import MuroBeam.Flight
+import MuroBeam.Ev
+import MuroBeam.Done
+import MuroBeam.Halt
+import MuroBeam.Keep
 import MuroBeam.Port
 import MuroBeam.IoPins
 import MuroBeam.InPins
