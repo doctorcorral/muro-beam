@@ -3,14 +3,23 @@
 # scripts/test_runner.py calls main() at the end of its run, so the
 # image runner job covers this file. It checks that
 #   - build writes a named, checksummed, reproducible archive,
-#   - verify accepts it and refuses a changed checksum or archive,
+#   - verify accepts it and refuses a changed checksum, a missing
+#     checksum, a non-hex checksum, a directory stand-in for a
+#     required file, and a symlink member,
 #   - the extracted binary and the installed binary print what the
 #     in-tree binary prints, on the shipped example images,
 #   - install writes under DESTDIR/PREFIX and uninstall removes every
-#     file it wrote, and nothing else,
+#     file the MANIFEST recorded, even if the source tree changed,
+#   - a missing MANIFEST is a clean uninstall refusal,
+#   - make install and make uninstall work with a space in PREFIX,
+#   - a leading v is stripped from the default version,
 #   - a bad version, a relative prefix, and a missing binary are refused.
 
+import copy
+import hashlib
+import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -70,6 +79,84 @@ def same_output(binary, base, where):
             fail(where + " " + name + ": " + repr((got, want)))
 
 
+def write_checksum(path, text=None):
+    if text is None:
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        text = h.hexdigest() + "  " + os.path.basename(path) + "\n"
+    with open(path + ".sha256", "w") as f:
+        f.write(text)
+
+
+def rewrite_archive(src, dest, tweak):
+    items = []
+    with tarfile.open(src, "r:gz") as tar:
+        for m in tar.getmembers():
+            f = tar.extractfile(m)
+            items.append((m, f.read() if f is not None else None))
+    items = tweak(items)
+    with tarfile.open(dest, "w:gz") as tar:
+        for m, data in items:
+            if data is None:
+                m.size = 0
+                tar.addfile(m)
+            else:
+                m.size = len(data)
+                tar.addfile(m, io.BytesIO(data))
+    write_checksum(dest)
+    return dest
+
+
+def replace_with_dir(items, suffix):
+    out = []
+    found = False
+    for m, data in items:
+        if m.name.endswith("/" + suffix):
+            d = copy.copy(m)
+            d.type = tarfile.DIRTYPE
+            d.linkname = ""
+            d.size = 0
+            d.mode = 0o755
+            out.append((d, None))
+            found = True
+        else:
+            out.append((m, data))
+    if not found:
+        fail("archive lacks " + suffix)
+    return out
+
+
+def add_symlink(items):
+    top = items[0][0].name.split("/")[0]
+    s = tarfile.TarInfo(top + "/" + DOC + "/link")
+    s.type = tarfile.SYMTYPE
+    s.linkname = "README.md"
+    s.mode = 0o644
+    s.mtime = int(EPOCH)
+    return items + [(s, None)]
+
+
+def verify_refuses(archive, needle, where):
+    code, _, err = pkg(["verify", archive], check=False)
+    if code == 0 or "AttributeError" in err or needle not in err:
+        fail(where + ": " + repr((code, err)))
+
+
+def make_cmd(args):
+    p = subprocess.run(
+        ["make", "-C", ROOT, "--assume-old=muro-beam"] + args,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=dict(os.environ, SOURCE_DATE_EPOCH=EPOCH),
+    )
+    out, err = p.stdout.decode(), p.stderr.decode()
+    if p.returncode != 0:
+        fail("make " + " ".join(args) + ": exit " + str(p.returncode) + " " + err)
+    return out, err
+
+
 def main():
     if not os.path.isfile(BIN):
         fail("missing " + BIN + " (run make muro-beam first)")
@@ -83,6 +170,9 @@ def main():
 
 
 def check(tmp):
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import package as package_mod
+
     out1 = os.path.join(tmp, "out1")
     out2 = os.path.join(tmp, "out2")
     _, stdout, _ = pkg(["build", "--version", VERSION, "--out", out1])
@@ -116,7 +206,7 @@ def check(tmp):
             tar.extractall(os.path.join(tmp, "x"))
     root = os.path.join(tmp, "x", top)
     doc = os.path.join(root, DOC)
-    for rel in ("README.md", "LICENSE", "BUILD-INFO", "docs/INSTALL.md",
+    for rel in ("README.md", "LICENSE", "BUILD-INFO", "MANIFEST", "docs/INSTALL.md",
                 "docs/DESIGN.md", "docs/IMAGE.md", "docs/RUNTIME-BOOK.md"):
         if not os.path.isfile(os.path.join(doc, rel)):
             fail("archive lacks " + rel)
@@ -124,6 +214,10 @@ def check(tmp):
         info = f.read()
     if not info.startswith("version: " + VERSION + "\ncommit: ") or "\nplatform: " not in info:
         fail("BUILD-INFO " + repr(info))
+    with open(os.path.join(doc, "MANIFEST")) as f:
+        listed = f.read().splitlines()
+    if listed != tree(root):
+        fail("MANIFEST does not match the extracted tree")
     src = sorted(os.listdir(os.path.join(ROOT, "examples", "images")))
     if sorted(os.listdir(os.path.join(doc, "examples", "images"))) != src:
         fail("archive examples differ from examples/images")
@@ -146,6 +240,29 @@ def check(tmp):
         fail("verify accepted a missing checksum: " + repr((code, err)))
     print("ok verify refuses")
 
+    # A non-hex checksum line is refused before a comparison.
+    hexbad = os.path.join(tmp, "hexbad", base)
+    os.makedirs(os.path.dirname(hexbad))
+    shutil.copy(path, hexbad)
+    write_checksum(hexbad, text="not-a-digest  " + base + "\n")
+    verify_refuses(hexbad, "hex digest", "non-hex checksum")
+    print("ok non-hex checksum")
+
+    # Directory stand-ins and a symlink member fail cleanly.
+    for suffix, label in (
+        ("bin/muro-beam", "binary directory"),
+        ("share/doc/muro-beam/BUILD-INFO", "BUILD-INFO directory"),
+    ):
+        dest = os.path.join(tmp, label.replace(" ", "-"), base)
+        os.makedirs(os.path.dirname(dest))
+        rewrite_archive(path, dest, lambda items, s=suffix: replace_with_dir(items, s))
+        verify_refuses(dest, "is not a regular file", label)
+    link = os.path.join(tmp, "symlink", base)
+    os.makedirs(os.path.dirname(link))
+    rewrite_archive(path, link, add_symlink)
+    verify_refuses(link, "is not a file or directory", "symlink member")
+    print("ok verify member types")
+
     # install, then uninstall: the tree matches the archive and goes away.
     dest = os.path.join(tmp, "dest")
     prefix = os.path.join(os.sep, "opt", "mb")
@@ -165,6 +282,76 @@ def check(tmp):
     if os.path.exists(os.path.join(inst, DOC)):
         fail("uninstall left the doc directory")
     print("ok install and uninstall")
+
+    # Uninstall uses the MANIFEST written at install, not the source tree.
+    dest2 = os.path.join(tmp, "dest2")
+    prefix2 = os.path.join(os.sep, "opt", "mb2")
+    pkg(["install", "--prefix", prefix2, "--destdir", dest2, "--version", VERSION])
+    inst2 = os.path.join(dest2, "opt", "mb2")
+    img = os.path.join(ROOT, "examples", "images")
+    hidden = os.path.join(tmp, "suc.mbi")
+    dummy = os.path.join(img, "pkg-test-dummy.mbi")
+    try:
+        shutil.move(os.path.join(img, "suc.mbi"), hidden)
+        with open(dummy, "w") as f:
+            f.write("dummy\n")
+        pkg(["uninstall", "--prefix", prefix2, "--destdir", dest2])
+    finally:
+        if os.path.isfile(hidden) and not os.path.isfile(os.path.join(img, "suc.mbi")):
+            shutil.move(hidden, os.path.join(img, "suc.mbi"))
+        if os.path.isfile(dummy):
+            os.remove(dummy)
+    if tree(inst2):
+        fail("uninstall missed files recorded at install: " + repr(tree(inst2)))
+    if not os.path.isfile(os.path.join(img, "suc.mbi")):
+        fail("test left suc.mbi missing")
+    print("ok uninstall uses the install manifest")
+
+    # A missing MANIFEST is a clean refusal; nothing is deleted.
+    dest3 = os.path.join(tmp, "dest3")
+    prefix3 = os.path.join(os.sep, "opt", "mb3")
+    pkg(["install", "--prefix", prefix3, "--destdir", dest3, "--version", VERSION])
+    inst3 = os.path.join(dest3, "opt", "mb3")
+    os.remove(os.path.join(inst3, DOC, "MANIFEST"))
+    code, _, err = pkg(["uninstall", "--prefix", prefix3, "--destdir", dest3], check=False)
+    if code == 0 or "no MANIFEST" not in err or "AttributeError" in err:
+        fail("uninstall without a MANIFEST: " + repr((code, err)))
+    if not os.path.isfile(os.path.join(inst3, "bin", "muro-beam")):
+        fail("uninstall without a MANIFEST deleted files")
+    print("ok missing manifest")
+
+    # make install / uninstall with a space in PREFIX.
+    space_dest = os.path.join(tmp, "space dest")
+    space_prefix = os.path.join(os.sep, "opt", "my prefix")
+    make_cmd([
+        "install",
+        "PREFIX=" + space_prefix,
+        "DESTDIR=" + space_dest,
+        "VERSION=" + VERSION,
+    ])
+    inst_space = os.path.join(space_dest, "opt", "my prefix")
+    if not os.path.isfile(os.path.join(inst_space, "bin", "muro-beam")):
+        fail("make install with a space in PREFIX wrote no binary")
+    if tree(inst_space) != tree(root):
+        fail("make install with a space in PREFIX differs from the archive")
+    make_cmd(["uninstall", "PREFIX=" + space_prefix, "DESTDIR=" + space_dest])
+    if tree(inst_space) or os.path.exists(os.path.join(inst_space, DOC)):
+        fail("make uninstall left files with a space in PREFIX: " + repr(tree(inst_space)))
+    print("ok make install with a space in PREFIX")
+
+    # Leading v from git describe is stripped.
+    desc = package_mod.git("describe", "--tags", "--always", "--dirty")
+    ver = package_mod.default_version()
+    if not desc or not re.match(r"^v[0-9]", desc):
+        fail("expected git describe to start with v<digit>: " + repr(desc))
+    if ver != desc[1:] or ver.startswith("v"):
+        fail("default_version did not strip a leading v: " + repr((desc, ver)))
+    outv = os.path.join(tmp, "outv")
+    _, stdout, _ = pkg(["build", "--out", outv])
+    built = os.path.basename(stdout.splitlines()[0])
+    if not built.startswith("muro-beam-" + ver + "-") or built.startswith("muro-beam-v"):
+        fail("build used an unstripped version: " + built)
+    print("ok leading-v version")
 
     # Refusals.
     code, _, err = pkg(["build", "--version", "bad/version", "--out", out1], check=False)

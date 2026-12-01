@@ -16,7 +16,7 @@ DESTDIR ?=
 
 .PHONY: agda audit book book-show conformance images \
 	malonzo-image muro-beam build runner emit-check \
-	package install uninstall
+	package install uninstall clean-package
 agda:
 	$(AGDA) $(RTS) $(AFLAGS) --safe agda/MuroBeam.agda
 
@@ -79,13 +79,18 @@ emit-check: muro-beam
 # git describe default. install and uninstall write the same tree
 # under $(DESTDIR)$(PREFIX). See docs/INSTALL.md.
 package: muro-beam
-	python3 scripts/package.py build $(if $(VERSION),--version $(VERSION))
+	python3 scripts/package.py build $(if $(VERSION),--version "$(VERSION)")
 
 install: muro-beam
-	python3 scripts/package.py install --prefix $(PREFIX) \
-		$(if $(DESTDIR),--destdir $(DESTDIR)) \
-		$(if $(VERSION),--version $(VERSION))
+	python3 scripts/package.py install --prefix "$(PREFIX)" \
+		$(if $(DESTDIR),--destdir "$(DESTDIR)") \
+		$(if $(VERSION),--version "$(VERSION)")
 
 uninstall:
-	python3 scripts/package.py uninstall --prefix $(PREFIX) \
-		$(if $(DESTDIR),--destdir $(DESTDIR))
+	python3 scripts/package.py uninstall --prefix "$(PREFIX)" \
+		$(if $(DESTDIR),--destdir "$(DESTDIR)")
+
+# Remove dist/, the output of make package. It does not remove
+# MAlonzo/ or the muro-beam binary.
+clean-package:
+	rm -rf dist

@@ -10,8 +10,8 @@
 # does not build it. It lays out a prefix tree
 #
 #   bin/muro-beam
-#   share/doc/muro-beam/{README.md,LICENSE,INSTALL.md,BUILD-INFO}
-#   share/doc/muro-beam/docs/{DESIGN,IMAGE,RUNTIME-BOOK}.md
+#   share/doc/muro-beam/{README.md,LICENSE,BUILD-INFO,MANIFEST}
+#   share/doc/muro-beam/docs/{INSTALL,DESIGN,IMAGE,RUNTIME-BOOK}.md
 #   share/doc/muro-beam/examples/images/*
 #
 # `install` writes that tree under DESTDIR/PREFIX. `build` writes it
@@ -21,8 +21,10 @@
 # The archive is reproducible: sorted members, owner root:root,
 # modes 0755 or 0644, one fixed mtime, and a gzip header with no time.
 # The mtime is SOURCE_DATE_EPOCH, or the commit time of HEAD.
-# `verify` checks the checksum, the member names and types, and that
-# the binary is an executable ELF or Mach-O file.
+# `verify` checks the checksum, the member names and types, that
+# MANIFEST lists every regular file, and that the binary is an
+# executable ELF or Mach-O file. `uninstall` reads that MANIFEST and
+# refuses if it is missing, so it does not guess from the source tree.
 
 import argparse
 import gzip
@@ -31,17 +33,17 @@ import io
 import os
 import platform
 import re
-import shutil
 import subprocess
 import sys
 import tarfile
-import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BIN = os.path.join(ROOT, "muro-beam")
 DOC = "share/doc/muro-beam"
 NAME = "muro-beam"
+MANIFEST = DOC + "/MANIFEST"
 VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]*$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 INFO_KEYS = ("version", "commit", "platform")
 
 
@@ -123,6 +125,12 @@ def doc_sources():
     return docs + tree_files("examples/images")
 
 
+def valid_rel(rel):
+    if not rel or rel.startswith("/") or rel.endswith("/"):
+        return False
+    return all(p and p != "." and p != ".." for p in rel.split("/"))
+
+
 def layout(binary, info):
     """Return [(path in the prefix tree, bytes, mode)] sorted by path."""
     files = [("bin/" + NAME, read_binary(binary), 0o755)]
@@ -131,6 +139,8 @@ def layout(binary, info):
             files.append((DOC + "/" + rel, f.read(), 0o644))
     text = "".join(k + ": " + info[k] + "\n" for k in INFO_KEYS)
     files.append((DOC + "/BUILD-INFO", text.encode(), 0o644))
+    names = sorted([rel for rel, _, _ in files] + [MANIFEST])
+    files.append((MANIFEST, "".join(n + "\n" for n in names).encode(), 0o644))
     files.sort(key=lambda t: t[0])
     return files
 
@@ -197,6 +207,16 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def require_file(tar, name):
+    try:
+        member = tar.getmember(name)
+    except KeyError:
+        fail("archive lacks " + name)
+    if not member.isfile():
+        fail(name + " is not a regular file")
+    return member
+
+
 def cmd_build(args):
     version = args.version or default_version()
     info = make_info(version)
@@ -219,27 +239,38 @@ def cmd_verify(args):
     except OSError:
         fail("missing " + path + ".sha256")
     want = line.split()
-    if len(want) != 2 or want[1] != base or sha256_file(path) != want[0]:
+    if len(want) != 2 or want[1] != base:
+        fail("checksum mismatch for " + base)
+    if not SHA256_RE.match(want[0]):
+        fail("checksum is not a SHA-256 hex digest")
+    if sha256_file(path) != want[0]:
         fail("checksum mismatch for " + base)
     with tarfile.open(path, "r:gz") as tar:
         members = tar.getmembers()
-        names = set()
+        regular = []
         for m in members:
-            if not (m.isreg() or m.isdir()):
+            if not (m.isfile() or m.isdir()):
                 fail("member " + m.name + " is not a file or directory")
             parts = m.name.split("/")
             if m.name.startswith("/") or ".." in parts or parts[0] != top:
                 fail("member " + m.name + " is outside " + top)
-            names.add(m.name)
+            if m.isfile():
+                regular.append(m.name[len(top) + 1 :])
         info_member = top + "/" + DOC + "/BUILD-INFO"
-        need = [top + "/bin/" + NAME, info_member,
-                top + "/" + DOC + "/README.md", top + "/" + DOC + "/LICENSE",
-                top + "/" + DOC + "/docs/INSTALL.md"]
+        manifest_member = top + "/" + MANIFEST
+        need = [
+            top + "/bin/" + NAME,
+            info_member,
+            manifest_member,
+            top + "/" + DOC + "/README.md",
+            top + "/" + DOC + "/LICENSE",
+            top + "/" + DOC + "/docs/INSTALL.md",
+        ]
         for n in need:
-            if n not in names:
-                fail("archive lacks " + n)
+            require_file(tar, n)
         info = dict(
-            ln.split(": ", 1) for ln in tar.extractfile(info_member).read().decode().splitlines()
+            ln.split(": ", 1)
+            for ln in tar.extractfile(info_member).read().decode().splitlines()
         )
         if tuple(info) != INFO_KEYS or archive_name(info) != top:
             fail("BUILD-INFO does not match the archive name")
@@ -247,6 +278,12 @@ def cmd_verify(args):
         if binary.mode & 0o111 != 0o111:
             fail("bin/" + NAME + " is not executable")
         check_executable(tar.extractfile(binary).read(), "bin/" + NAME)
+        listed = tar.extractfile(manifest_member).read().decode()
+        if listed != "".join(n + "\n" for n in sorted(regular)):
+            fail("MANIFEST does not match the archive's files")
+        for rel in listed.splitlines():
+            if not valid_rel(rel):
+                fail("MANIFEST path is not a relative file: " + rel)
     print("ok " + base)
     return 0
 
@@ -269,37 +306,62 @@ def cmd_install(args):
     return 0
 
 
+def read_manifest(root):
+    path = os.path.join(root, *MANIFEST.split("/"))
+    if not os.path.isfile(path):
+        fail("no MANIFEST under " + root + "; cannot uninstall")
+    with open(path) as f:
+        text = f.read()
+    rels = text.splitlines()
+    if not rels or text != "".join(r + "\n" for r in rels):
+        fail("MANIFEST is not a list of paths")
+    for rel in rels:
+        if not valid_rel(rel):
+            fail("MANIFEST path is not a relative file: " + rel)
+    return rels
+
+
+def installed_path(root, rel):
+    path = os.path.join(root, *rel.split("/"))
+    norm_root = os.path.abspath(root)
+    norm_path = os.path.abspath(path)
+    if norm_path != norm_root and not norm_path.startswith(norm_root + os.sep):
+        fail("MANIFEST path is not a relative file: " + rel)
+    return path
+
+
 def cmd_uninstall(args):
     root = prefix_root(args)
-    files = layout_names()
+    rels = read_manifest(root)
+    if MANIFEST not in rels:
+        rels = list(rels) + [MANIFEST]
     gone = 0
-    for rel in files:
-        path = os.path.join(root, *rel.split("/"))
-        if os.path.isfile(path):
+    dirs = set()
+    norm_root = os.path.abspath(root)
+    for rel in rels:
+        path = installed_path(root, rel)
+        if os.path.lexists(path) and os.path.isdir(path) and not os.path.islink(path):
+            fail("MANIFEST path is a directory: " + rel)
+        if os.path.lexists(path):
             os.remove(path)
             gone += 1
-    # Remove only the directories this package owns, deepest first.
-    doc_root = os.path.join(root, *DOC.split("/"))
-    owned = {doc_root}
-    for rel in files:
-        d = os.path.dirname(os.path.join(root, *rel.split("/")))
-        while d.startswith(doc_root + os.sep):
-            owned.add(d)
-            d = os.path.dirname(d)
-    for d in sorted(owned, key=len, reverse=True):
+        d = os.path.dirname(os.path.abspath(path))
+        while d.startswith(norm_root + os.sep):
+            dirs.add(d)
+            parent = os.path.dirname(d)
+            if parent == d:
+                break
+            d = parent
+    # Also try the owned roots even if a listed file was already gone.
+    dirs.add(os.path.join(norm_root, *DOC.split("/")))
+    dirs.add(os.path.join(norm_root, "bin"))
+    for d in sorted(dirs, key=len, reverse=True):
         try:
             os.rmdir(d)
         except OSError:
             pass
     print("removed " + str(gone) + " files from " + root)
     return 0
-
-
-def layout_names():
-    names = ["bin/" + NAME]
-    names += [DOC + "/BUILD-INFO"]
-    names += [DOC + "/" + r for r in doc_sources()]
-    return names
 
 
 def main():
