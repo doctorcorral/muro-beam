@@ -25,6 +25,10 @@
 # MANIFEST lists every regular file, and that the binary is an
 # executable ELF or Mach-O file. `uninstall` reads that MANIFEST and
 # refuses if it is missing, so it does not guess from the source tree.
+# `build` and `install` run `muro-beam --version` and refuse a binary
+# that does not print `muro-beam <version>` for the version they write
+# into BUILD-INFO. build_runner.py fixes that line at link time, and
+# `make muro-beam VERSION=V` relinks with V.
 
 import argparse
 import gzip
@@ -106,6 +110,25 @@ def read_binary(path):
     return data
 
 
+def check_reports(path, version):
+    """Refuse a binary whose --version is not `muro-beam <version>`."""
+    want = NAME + " " + version
+    try:
+        p = subprocess.run(
+            [os.path.abspath(path), "--version"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        fail("cannot run " + path + " --version: " + str(e))
+    got = p.stdout.decode("utf-8", "replace")
+    if p.returncode != 0 or got != want + "\n":
+        shown = got.strip() or "exit " + str(p.returncode)
+        fail(path + " reports " + repr(shown) + ", not " + repr(want)
+             + "; relink with make muro-beam VERSION=" + version)
+
+
 def check_executable(data, what):
     magics = (b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
     if not data.startswith(magics):
@@ -138,6 +161,7 @@ def valid_rel(rel):
 def layout(binary, info):
     """Return [(path in the prefix tree, bytes, mode)] sorted by path."""
     files = [("bin/" + NAME, read_binary(binary), 0o755)]
+    check_reports(binary, info["version"])
     for rel in doc_sources():
         with open(os.path.join(ROOT, rel), "rb") as f:
             files.append((DOC + "/" + rel, f.read(), 0o644))

@@ -586,6 +586,21 @@ def main():
     if code != 0 or "exit 0" not in out or "aliased reply result" not in out or err != "":
         fail("help: " + repr((code, out, err)))
     print("ok help")
+    # B5: --version is one line, fixed at link time (build_runner.py).
+    from package import VERSION_RE
+    code, out, err = run(["--version"])
+    ver = out[len("muro-beam "):-1]
+    if (code != 0 or err != "" or not out.startswith("muro-beam ")
+            or not out.endswith("\n") or not VERSION_RE.match(ver)):
+        fail("version: " + repr((code, out, err)))
+    if run(["-V"]) != (code, out, err):
+        fail("-V: " + repr(run(["-V"])))
+    if run([os.path.join(IMG, "suc.mbi"), "--version"]) != (code, out, err):
+        fail("image then --version")
+    code, hout, _ = run(["--help"])
+    if "muro-beam --version" not in hout:
+        fail("help does not list --version: " + repr(hout))
+    print("ok version " + ver)
     code, out, err = run([os.path.join(IMG, "suc.mbi"), "--fuel", "no"])
     if code != 1 or "bad fuel" not in err:
         fail("bad fuel: " + repr((code, out, err)))

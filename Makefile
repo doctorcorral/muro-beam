@@ -61,8 +61,10 @@ malonzo-image:
 images: malonzo-image
 	python3 scripts/run_image.py
 
+# VERSION, if set, is what muro-beam --version prints. Otherwise
+# build_runner.py takes git describe, the default make package uses.
 muro-beam: malonzo-image
-	python3 scripts/build_runner.py
+	python3 scripts/build_runner.py $(if $(VERSION),--version "$(VERSION)")
 
 build: muro-beam
 
@@ -77,7 +79,9 @@ emit-check: muro-beam
 # B5. dist/muro-beam-<version>-<os>-<arch>.tar.gz and its .sha256,
 # from the binary make muro-beam links. VERSION overrides the
 # git describe default. install and uninstall write the same tree
-# under $(DESTDIR)$(PREFIX). See docs/INSTALL.md.
+# under $(DESTDIR)$(PREFIX). package and install refuse a binary whose
+# --version differs, and the muro-beam step relinks with VERSION.
+# See docs/INSTALL.md.
 package: muro-beam
 	python3 scripts/package.py build $(if $(VERSION),--version "$(VERSION)")
 
