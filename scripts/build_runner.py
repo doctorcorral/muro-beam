@@ -14,7 +14,17 @@
 # `--input -`), parses the fuel, caps each read, decodes UTF-8, and
 # turns the tag into an exit code. Parsing the input is Agda
 # (`MuroBeam.Input.readInput`), not this main.
+#
+#   build_runner.py [--version V]
+#
+# --version prints `muro-beam <V>` and exits 0. V is fixed at link
+# time: the --version argument, or else `git describe --tags --always
+# --dirty` without a leading v, the default scripts/package.py uses.
+# package.py refuses a binary that reports any other version, so the
+# binary, BUILD-INFO, and the archive name agree. Without git and
+# without --version the binary reports `unknown`.
 
+import argparse
 import os
 import re
 import shutil
@@ -51,6 +61,22 @@ def symbol(prefix):
     return names[0]
 
 
+def link_version(given):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import package
+
+    if given is not None:
+        version = given
+    else:
+        desc = package.git("describe", "--tags", "--always", "--dirty")
+        version = package.version_from_describe(desc) if desc else "unknown"
+    # VERSION_RE has no quote or backslash, so the version is a plain
+    # Haskell string literal below.
+    if not package.VERSION_RE.match(version):
+        fail("bad version " + repr(version))
+    return version
+
+
 def rte_dir():
     agda = os.environ.get("AGDA", "agda")
     data = subprocess.check_output([agda, "--print-agda-data-dir"], text=True).strip()
@@ -60,7 +86,7 @@ def rte_dir():
     return rte
 
 
-def write_main(sym, alias, insym):
+def write_main(sym, alias, insym, version):
     fuel = str(DEFAULT_FUEL)
     text = "\n".join(
         [
@@ -77,13 +103,19 @@ def write_main(sym, alias, insym):
             "import System.IO.Error (ioeGetErrorString)",
             "import MAlonzo.Code.MuroBeam.RunImage (" + sym + ", " + alias + ", " + insym + ")",
             "",
+            "version :: String",
+            "version = \"muro-beam " + version + "\"",
+            "",
             "usage :: String",
             "usage = unlines",
             "  [ \"usage: muro-beam IMAGE [--fuel N] [--input FILE|-]\"",
             "  , \"       muro-beam --alias-bind IMAGE\"",
             "  , \"       muro-beam --help\"",
+            "  , \"       muro-beam --version\"",
             "  , \"\"",
             "  , \"Load a .mbi image and run it on the round-robin driver.\"",
+            "  , \"--version (or -V) prints muro-beam and the version it was\"",
+            "  , \"linked as, then exits 0.\"",
             "  , \"--alias-bind loads IMAGE, plants a second reference on the\"",
             "  , \"returned reply cell, and prints the bind refusal.\"",
             "  , \"A load refusal under --alias-bind is exit 2, same as a normal load.\"",
@@ -126,6 +158,8 @@ def write_main(sym, alias, insym):
             "    go (Just path) Nothing inp [] = return (path, " + fuel + ", inp)",
             "    go _ _ _ (\"--help\" : _) = putStr usage >> exitSuccess",
             "    go _ _ _ (\"-h\" : _) = putStr usage >> exitSuccess",
+            "    go _ _ _ (\"--version\" : _) = putStrLn version >> exitSuccess",
+            "    go _ _ _ (\"-V\" : _) = putStrLn version >> exitSuccess",
             "    go path fuel inp (\"--fuel\" : n : rest) =",
             "      case readNat n of",
             "        Nothing -> die (\"muro-beam: bad fuel: \" ++ n)",
@@ -228,6 +262,10 @@ def write_main(sym, alias, insym):
 
 
 def main():
+    ap = argparse.ArgumentParser(prog="build_runner.py")
+    ap.add_argument("--version", help="the version the binary reports")
+    args = ap.parse_args()
+    version = link_version(args.version)
     if shutil.which("ghc") is None:
         fail("ghc is not on PATH")
     sym = symbol("d_cliRun")
@@ -236,7 +274,8 @@ def main():
     print("cliRun symbol " + sym, file=sys.stderr)
     print("aliasCli symbol " + alias, file=sys.stderr)
     print("cliRunIn symbol " + insym, file=sys.stderr)
-    write_main(sym, alias, insym)
+    print("version " + version, file=sys.stderr)
+    write_main(sym, alias, insym, version)
     rte = rte_dir()
     subprocess.run(
         [

@@ -13,7 +13,10 @@
 #   - a missing MANIFEST is a clean uninstall refusal,
 #   - make install and make uninstall work with a space in PREFIX,
 #   - a leading v is stripped from the default version,
-#   - a bad version, a relative prefix, and a missing binary are refused.
+#   - a bad version, a relative prefix, and a missing binary are refused,
+#   - build and install refuse a binary whose --version is not the
+#     version they write, and the extracted and installed binaries
+#     print the version in BUILD-INFO.
 
 import contextlib
 import copy
@@ -30,7 +33,9 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PKG = os.path.join(ROOT, "scripts", "package.py")
 BIN = os.path.join(ROOT, "muro-beam")
-VERSION = "0.0.0-test"
+# What the in-tree binary reports for --version; set in main().
+# build and install refuse any other version for this binary.
+VERSION = None
 EPOCH = "1700000000"
 DOC = os.path.join("share", "doc", "muro-beam")
 # Images whose output the tests compare. suc and plus are pure
@@ -62,6 +67,16 @@ def run_bin(binary, image):
         [binary, image], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60
     )
     return p.returncode, p.stdout, p.stderr
+
+
+def binary_version(binary):
+    p = subprocess.run(
+        [binary, "--version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60
+    )
+    out = p.stdout.decode()
+    if p.returncode != 0 or p.stderr or not re.match(r"^muro-beam [^\s]+\n$", out):
+        fail(binary + " --version: " + repr((p.returncode, out, p.stderr)))
+    return out[len("muro-beam "):-1]
 
 
 def tree(root):
@@ -159,8 +174,10 @@ def make_cmd(args):
 
 
 def main():
+    global VERSION
     if not os.path.isfile(BIN):
         fail("missing " + BIN + " (run make muro-beam first)")
+    VERSION = binary_version(BIN)
     tmp = tempfile.mkdtemp(prefix="muro-beam-package-")
     try:
         check(tmp)
@@ -237,6 +254,8 @@ def check(tmp):
     if sorted(os.listdir(os.path.join(doc, "examples", "images"))) != src:
         fail("archive examples differ from examples/images")
     same_output(os.path.join(root, "bin", "muro-beam"), doc, "extracted")
+    if binary_version(os.path.join(root, "bin", "muro-beam")) != VERSION:
+        fail("extracted binary does not report " + VERSION)
     print("ok extracted binary")
 
     # A changed archive or checksum is refused.
@@ -288,6 +307,8 @@ def check(tmp):
     if not os.access(os.path.join(inst, "bin", "muro-beam"), os.X_OK):
         fail("installed binary is not executable")
     same_output(os.path.join(inst, "bin", "muro-beam"), os.path.join(inst, DOC), "installed")
+    if binary_version(os.path.join(inst, "bin", "muro-beam")) != VERSION:
+        fail("installed binary does not report " + VERSION)
     keep = os.path.join(inst, "share", "other.txt")
     with open(keep, "w") as f:
         f.write("not ours\n")
@@ -416,6 +437,32 @@ def check(tmp):
     if code == 0 or "not an ELF or Mach-O" not in err:
         fail("script as binary: " + repr((code, err)))
     print("ok refusals")
+
+    # The binary reports VERSION. Another version is refused before
+    # anything is written, for build and for install.
+    other = VERSION + ".other"
+    out3 = os.path.join(tmp, "out3")
+    code, _, err = pkg(["build", "--version", other, "--out", out3], check=False)
+    if code == 0 or "reports" not in err or "VERSION=" + other not in err:
+        fail("build with another version: " + repr((code, err)))
+    if os.path.exists(out3):
+        fail("build with another version wrote " + out3)
+    dest4 = os.path.join(tmp, "dest4")
+    code, _, err = pkg(["install", "--prefix", "/opt/mb4", "--destdir", dest4,
+                        "--version", other], check=False)
+    if code == 0 or "reports" not in err:
+        fail("install with another version: " + repr((code, err)))
+    if os.path.exists(dest4):
+        fail("install with another version wrote " + dest4)
+    # An executable that is not muro-beam is refused on its --version.
+    fake = os.path.join(tmp, "fake")
+    shutil.copy(os.path.realpath(sys.executable), fake)
+    os.chmod(fake, 0o755)
+    code, _, err = pkg(["build", "--version", VERSION, "--out", out3, "--binary", fake],
+                       check=False)
+    if code == 0 or "reports" not in err:
+        fail("foreign executable: " + repr((code, err)))
+    print("ok version refusals")
 
 
 if __name__ == "__main__":

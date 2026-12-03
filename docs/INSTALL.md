@@ -17,7 +17,7 @@ cd muro-beam-0.1.0-linux-x86_64
 ./bin/muro-beam share/doc/muro-beam/examples/images/plus.mbi
 ```
 
-The last line prints `stuck 0` and keeps `v5`. Pure images stop `stuck` with the nat they kept. The exit codes are in the [README](../README.md#run).
+The last line prints `stuck 0` and keeps `v5`. Pure images stop `stuck` with the nat they kept. `./bin/muro-beam --version` prints `muro-beam 0.1.0`, the same version as the archive name and `BUILD-INFO`. `--help` lists the flags and the exit codes. The exit codes are in the [README](../README.md#run).
 
 The top directory is a prefix tree. Copy it into a prefix to install it:
 
@@ -70,7 +70,9 @@ make muro-beam
 make package
 ```
 
-That writes `dist/muro-beam-<version>-<os>-<arch>.tar.gz` and its `.sha256`. The version is `git describe --tags --always --dirty` without a leading `v`. `make package VERSION=0.1.0` sets it. The platform is the host's `uname`, with `arm64` spelled `aarch64`. `make clean-package` removes `dist/`. It does not remove `MAlonzo/` or the `muro-beam` binary.
+That writes `dist/muro-beam-<version>-<os>-<arch>.tar.gz` and its `.sha256`. The version is `git describe --tags --always --dirty` without a leading `v`. `make package VERSION=0.1.0` sets it.
+
+The binary carries its version too. `scripts/build_runner.py` fixes the line `muro-beam --version` prints when it links, from the same default or from `VERSION`, so `make muro-beam VERSION=0.1.0` links a binary that prints `muro-beam 0.1.0`. `make package` and `make install` pass `VERSION` to that link step, and `scripts/package.py` runs the binary's `--version` and refuses a binary that reports another version than the one it would write into `BUILD-INFO` and the archive name. A binary linked before a commit or an edit reports the old `git describe`; `make muro-beam` relinks it. Without git and without `VERSION` the binary reports `unknown`, and `make package` asks for a version. The platform is the host's `uname`, with `arm64` spelled `aarch64`. `make clean-package` removes `dist/`. It does not remove `MAlonzo/` or the `muro-beam` binary.
 
 The archive is reproducible for one binary and one commit. Members are sorted and owned by root, with modes `0755` and `0644`. Every member has one time, `SOURCE_DATE_EPOCH` or else the commit time. The gzip header carries no time. The binary itself is whatever GHC linked on that machine, so two machines can write two different archives for one commit.
 
@@ -93,7 +95,7 @@ make uninstall PREFIX=$HOME/.local
 
 ## Test
 
-`make runner` builds the binary, runs the image tests, and then `scripts/test_package.py`. That test builds an archive twice and compares the bytes, runs `verify` on it and on a changed copy, a missing checksum, a non-hex checksum, a directory stand-in for `bin/muro-beam` and for `BUILD-INFO`, and a symlink member, extracts it and runs the shipped example images, installs into a temporary `DESTDIR` and compares that tree with the archive, uninstalls (including after the source images change, and with a space in `PREFIX` via `make`), refuses a missing `MANIFEST`, checks that a leading `v` is stripped from the default version, and checks the other refusals (a bad version, a relative prefix, a missing binary, a script in place of the binary).
+`make runner` builds the binary, runs the image tests, and then `scripts/test_package.py`. That test builds an archive twice and compares the bytes, runs `verify` on it and on a changed copy, a missing checksum, a non-hex checksum, a directory stand-in for `bin/muro-beam` and for `BUILD-INFO`, and a symlink member, extracts it and runs the shipped example images, installs into a temporary `DESTDIR` and compares that tree with the archive, uninstalls (including after the source images change, and with a space in `PREFIX` via `make`), refuses a missing `MANIFEST`, checks that a leading `v` is stripped from the default version, checks that the extracted and installed binaries print the version in `BUILD-INFO`, and checks the other refusals (a bad version, a relative prefix, a missing binary, a script in place of the binary, a binary that reports another version for `build` and for `install`, and an executable that is not `muro-beam`). `scripts/test_runner.py` checks `--version` and `-V` (exit 0, one line, nothing on stderr) and that `--help` lists `--version`.
 
 ## Not covered
 
